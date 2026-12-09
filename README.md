@@ -36,3 +36,7 @@ Result must be:
 True
 
 then run again!~
+
+This program require administrator permission, Write this in cmd on the folder before launch:
+
+powershell -Command "Start-Process cmd -Verb RunAs -ArgumentList '/k cd /d \"%cd%\"'"
