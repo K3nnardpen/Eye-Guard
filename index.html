@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Eye Guard | Adaptive Fuzzy & Scientific Fatigue Monitor</title>
+  <style>
+    :root {
+      --bg: #101827;
+      --panel: #192538;
+      --panel2: #22334b;
+      --border: #2c3d55;
+      --text: #edf3fb;
+      --muted: #9aabc0;
+      --accent: #55b8ff;
+      --green: #35c98a;
+      --yellow: #f4c15d;
+      --orange: #ff9a54;
+      --red: #ff5d68;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 18px 24px;
+      gap: 14px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .title h1 { font-size: 24px; font-weight: 800; letter-spacing: 0.5px; }
+    .title p { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 0.8px; margin-top: 2px; }
+    .badge {
+      background: var(--panel2);
+      color: var(--yellow);
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 3fr 2fr;
+      gap: 16px;
+      flex: 1;
+    }
+    @media (max-width: 960px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .card-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      letter-spacing: 0.8px;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .cam-card {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .video-wrap {
+      position: relative;
+      background: #080d15;
+      border-radius: 8px;
+      overflow: hidden;
+      flex: 1;
+      min-height: 360px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    video { display: none; }
+    canvas#output {
+      width: 100%;
+      height: auto;
+      max-height: 560px;
+      object-fit: contain;
+      display: block;
+    }
+    .cam-placeholder {
+      position: absolute;
+      color: var(--muted);
+      font-size: 14px;
+      text-align: center;
+      padding: 20px;
+    }
+    .cal-info { font-size: 12px; color: var(--accent); }
+    .side {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .status-main {
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--yellow);
+      margin-bottom: 4px;
+    }
+    .status-detail { font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 6px;
+    }
+    .bar-head span:first-child { font-size: 11px; font-weight: 700; color: var(--muted); }
+    .bar-head span:last-child { font-size: 16px; font-weight: 800; }
+    .bar-track {
+      width: 100%;
+      height: 12px;
+      background: var(--panel2);
+      border-radius: 6px;
+      overflow: hidden;
+      margin-bottom: 12px;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--green);
+      transition: width 0.15s ease, background-color 0.2s ease;
+    }
+    .metric-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+    }
+    .metric-row:last-child { border-bottom: none; }
+    .metric-label { font-size: 12px; color: var(--muted); }
+    .metric-val { font-size: 14px; font-weight: 700; }
+    .fuzzy-text {
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--text);
+      white-space: pre-line;
+    }
+    .baseline-text {
+      font-size: 11px;
+      color: var(--accent);
+      margin-top: 8px;
+    }
+    footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .btn-group { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    button {
+      border: none;
+      border-radius: 6px;
+      padding: 11px 18px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      letter-spacing: 0.5px;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #071321; }
+    .btn-secondary { background: var(--panel2); color: var(--text); }
+    .footer-note { font-size: 12px; color: var(--muted); }
+
+    /* Fullscreen Lockout Overlay */
+    #lockOverlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(26, 5, 8, 0.97);
+      z-index: 9999;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 32px;
+      user-select: none;
+    }
+    #lockOverlay.active { display: flex; }
+    #lockOverlay h2 {
+      color: var(--red);
+      font-size: clamp(28px, 5vw, 48px);
+      font-weight: 900;
+      margin-bottom: 18px;
+      letter-spacing: 1px;
+    }
+    #lockMsg {
+      color: var(--text);
+      font-size: clamp(16px, 2.2vw, 22px);
+      line-height: 1.6;
+      white-space: pre-line;
+      margin-bottom: 24px;
+    }
+    .lock-sub {
+      color: var(--muted);
+      font-size: 14px;
+      margin-bottom: 28px;
+    }
+    .lock-emergency {
+      background: transparent;
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--muted);
+      font-size: 11px;
+      padding: 6px 12px;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="title">
+      <h1>EYE GUARD</h1>
+      <p>ADAPTIVE FUZZY • EDGE COMPUTER VISION • SCIENTIFIC FATIGUE MONITOR</p>
+    </div>
+    <div id="camBadge" class="badge">LOADING AI MODEL...</div>
+  </header>
+
+  <main class="grid">
+    <section class="card cam-card">
+      <div class="card-title">
+        <span>LIVE CAMERA FEED (100% ON-DEVICE EDGE AI)</span>
+        <span id="fpsLabel" style="color: var(--accent);">-- FPS</span>
+      </div>
+      <div class="video-wrap">
+        <video id="webcam" autoplay playsinline muted></video>
+        <canvas id="output"></canvas>
+        <div id="camPlaceholder" class="cam-placeholder">
+          Memuat MediaPipe Face Landmarker &amp; menunggu izin kamera...
+        </div>
+      </div>
+      <div id="calInfo" class="cal-info">Sit comfortably in normal lighting, then click Calibrate.</div>
+    </section>
+
+    <aside class="side">
+      <div class="card">
+        <div class="card-title"><span>CURRENT STATUS</span></div>
+        <div id="statusText" class="status-main">Initializing...</div>
+        <div id="detailText" class="status-detail">Preparing camera and Edge-AI pipeline.</div>
+      </div>
+
+      <div class="card">
+        <div class="bar-head">
+          <span>FUZZY RISK INDEX</span>
+          <span id="riskVal">-- / 100</span>
+        </div>
+        <div class="bar-track"><div id="riskBar" class="bar-fill"></div></div>
+
+        <div class="bar-head">
+          <span>SCIENTIFIC FATIGUE METER (LOCK AT 100%)</span>
+          <span id="fatigueVal" style="color: var(--accent);">0.0%</span>
+        </div>
+        <div class="bar-track" style="margin-bottom: 0;"><div id="fatigueBar" class="bar-fill"></div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>LIVE MEASUREMENTS</span></div>
+        <div class="metric-row"><span class="metric-label">Estimated distance</span><span id="distVal" class="metric-val">-- cm</span></div>
+        <div class="metric-row"><span class="metric-label">Face lightness (CIELAB L*)</span><span id="faceLVal" class="metric-val">--</span></div>
+        <div class="metric-row"><span class="metric-label">Ambient lightness (CIELAB L*)</span><span id="ambLVal" class="metric-val">--</span></div>
+        <div class="metric-row"><span class="metric-label">Face/background contrast</span><span id="contrastVal" class="metric-val">--</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>FUZZY MEMBERSHIP SNAPSHOT</span></div>
+        <div id="fuzzyText" class="fuzzy-text">Waiting for face measurements...</div>
+        <div id="baselineText" class="baseline-text">Baseline: default values (not calibrated)</div>
+      </div>
+    </aside>
+  </main>
+
+  <footer>
+    <div class="btn-group">
+      <button id="startBtn" class="btn-primary">START CAMERA</button>
+      <button id="calBtn" class="btn-primary" disabled>CALIBRATE 5 SECONDS</button>
+      <button id="testLockBtn" class="btn-secondary" disabled>TEST LOCKOUT</button>
+      <span class="footer-note">Calibrate using your normal posture and room lighting.</span>
+    </div>
+    <div class="footer-note">Experimental wellness aid (OSHA/AOA) • Privacy-first local processing</div>
+  </footer>
+
+  <!-- Fullscreen Lockout Overlay -->
+  <div id="lockOverlay">
+    <h2>WARNING: EYE FATIGUE LIMIT</h2>
+    <div id="lockMsg"></div>
+    <div class="lock-sub">Layar terbuka otomatis setelah pemulihan 20 detik di jarak &ge; 50 cm (Aturan 20-20-20).</div>
+    <button id="emergencyBtn" class="lock-emergency">Emergency Unlock (Ctrl + Shift + U)</button>
+  </div>
+
+  <!-- Offscreen canvas for fast CIELAB L* photometric analysis -->
+  <canvas id="labCanvas" width="160" height="120" style="display:none;"></canvas>
+
+  <script type="module">
+    import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+    // --- CONSTANTS ---
+    const IPD_CM = 6.3;
+    const ASSUMED_HFOV_DEG = 60;
+    const CALIBRATION_SECONDS = 5;
+    const EMA_ALPHA = 0.22;
+    const SMOOTH_WINDOW = 15;
+    const ALERT_COOLDOWN_SEC = 15;
+
+    const L_IRIS = 468, R_IRIS = 473;
+    const LEFT_EYE_CONTOUR = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246];
+    const RIGHT_EYE_CONTOUR = [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398];
+
+    // --- DOM ELEMENTS ---
+    const video = document.getElementById("webcam");
+    const canvas = document.getElementById("output");
+    const ctx = canvas.getContext("2d");
+    const labCanvas = document.getElementById("labCanvas");
+    const labCtx = labCanvas.getContext("2d", { willReadFrequently: true });
+
+    const camBadge = document.getElementById("camBadge");
+    const camPlaceholder = document.getElementById("camPlaceholder");
+    const fpsLabel = document.getElementById("fpsLabel");
+    const calInfo = document.getElementById("calInfo");
+    const statusText = document.getElementById("statusText");
+    const detailText = document.getElementById("detailText");
+    const riskVal = document.getElementById("riskVal");
+    const riskBar = document.getElementById("riskBar");
+    const fatigueVal = document.getElementById("fatigueVal");
+    const fatigueBar = document.getElementById("fatigueBar");
+    const distVal = document.getElementById("distVal");
+    const faceLVal = document.getElementById("faceLVal");
+    const ambLVal = document.getElementById("ambLVal");
+    const contrastVal = document.getElementById("contrastVal");
+    const fuzzyText = document.getElementById("fuzzyText");
+    const baselineText = document.getElementById("baselineText");
+    const startBtn = document.getElementById("startBtn");
+    const calBtn = document.getElementById("calBtn");
+    const testLockBtn = document.getElementById("testLockBtn");
+    const lockOverlay = document.getElementById("lockOverlay");
+    const lockMsg = document.getElementById("lockMsg");
+    const emergencyBtn = document.getElementById("emergencyBtn");
+
+    // --- STATE ---
+    let faceLandmarker = null;
+    let running = false;
+    let focal = null;
+    let baseline = { distance: 55.0, ambient: 45.0, contrast: 0.1, eye_w: 45.0 };
+    let calibrationEnd = null;
+    let calibrationSamples = [];
+
+    let distances = [];
+    let ambients = [];
+    let contrasts = [];
+    let ema = { distance: null, ambient: null, contrast: null, risk: null };
+
+    let fatigue = 0.0;
+    let locked = false;
+    let lastTick = performance.now();
+    let lastAlert = 0;
+    let lastVideoTime = -1;
+    let audioCtx = null;
+
+    // --- MATH & FUZZY FUNCTIONS ---
+    const clamp = (x, lo = 0.0, hi = 1.0) => Math.max(lo, Math.min(hi, x));
+
+    function trimf(x, a, b, c) {
+      if (x <= a || x >= c) return 0.0;
+      if (x === b) return 1.0;
+      return x < b ? (x - a) / (b - a) : (c - x) / (c - b);
+    }
+
+    function trapmf(x, a, b, c, d) {
+      if (x < a || x > d) return 0.0;
+      if (b <= x && x <= c) return 1.0;
+      return x < b ? (x - a) / (b - a) : (d - x) / (d - c);
+    }
+
+    function median(arr) {
+      const s = [...arr].sort((a, b) => a - b);
+      const mid = Math.floor(s.length / 2);
+      return s.length % 2 !== 0 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+    }
+
+    function mean(arr) {
+      return arr.reduce((a, b) => a + b, 0) / arr.length;
+    }
+
+    function smooth(prev, curr) {
+      return prev === null ? curr : EMA_ALPHA * curr + (1 - EMA_ALPHA) * prev;
+    }
+
+    function beep() {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = 1000;
+        gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.4);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.4);
+      } catch (_) {}
+    }
+
+    function scientificFatigueRate(distanceCm, lightingStress) {
+      const lightMult = 1.0 + 0.5 * clamp(lightingStress, 0.0, 1.0);
+      if (distanceCm < 35.0) return (100.0 / 60.0) * lightMult;
+      if (distanceCm < 50.0) return (100.0 / 300.0) * lightMult;
+      if (lightingStress >= 0.55) return (100.0 / 900.0) * lightMult;
+      return -5.0; // 20-second recovery (AOA 20-20-20)
+    }
+
+    function fuzzyRisk(distance, ambient, contrast, base) {
+      const dr = distance / Math.max(base.distance, 1.0);
+      const close = trapmf(dr, 0.0, 0.0, 0.76, 0.92);
+      const normal = trimf(dr, 0.78, 1.0, 1.25);
+      const far = trapmf(dr, 1.12, 1.32, 2.0, 2.5);
+
+      const ambientRel = ambient / Math.max(base.ambient, 1.0);
+      const contrastRel = contrast / Math.max(base.contrast, 0.1);
+      const lowLight = clamp((1.0 - ambientRel) / 0.65);
+      const excessContrast = clamp((contrastRel - 1.0) / 1.4);
+      const stress = clamp(0.65 * lowLight + 0.35 * excessContrast);
+
+      const balanced = trapmf(stress, 0.0, 0.0, 0.18, 0.38);
+      const moderate = trimf(stress, 0.22, 0.48, 0.72);
+      const extreme = trapmf(stress, 0.58, 0.78, 1.0, 1.0);
+
+      const rules = [
+        [Math.min(close, balanced), 48], [Math.min(close, moderate), 68],
+        [Math.min(close, extreme), 88],  [Math.min(normal, balanced), 5],
+        [Math.min(normal, moderate), 38],[Math.min(normal, extreme), 72],
+        [Math.min(far, balanced), 8],    [Math.min(far, moderate), 32],
+        [Math.min(far, extreme), 62],
+      ];
+      let totalW = 0, weightedSum = 0;
+      for (const [w, v] of rules) { totalW += w; weightedSum += w * v; }
+      const risk = totalW > 0 ? weightedSum / totalW : 50.0;
+      return {
+        risk: clamp(risk, 0, 100),
+        mem: { close, normal, far, balanced, moderate, extreme },
+        dr,
+        stress
+      };
+    }
+
+    // sRGB -> CIELAB L* (0..100)
+    function rgbToLabL(r, g, b) {
+      let sr = r / 255, sg = g / 255, sb = b / 255;
+      sr = sr > 0.04045 ? Math.pow((sr + 0.055) / 1.055, 2.4) : sr / 12.92;
+      sg = sg > 0.04045 ? Math.pow((sg + 0.055) / 1.055, 2.4) : sg / 12.92;
+      sb = sb > 0.04045 ? Math.pow((sb + 0.055) / 1.055, 2.4) : sb / 12.92;
+      const y = 0.2126729 * sr + 0.7151522 * sg + 0.0721750 * sb;
+      const fy = y > 0.008856 ? Math.cbrt(y) : 7.787 * y + 16 / 116;
+      return Math.max(0, 116 * fy - 16);
+    }
+
+    function measureFrame(landmarks, w, h) {
+      // Mirrored X coordinate
+      const mx = (lm) => (1.0 - lm.x) * w;
+      const my = (lm) => lm.y * h;
+
+      const lx = mx(landmarks[L_IRIS]), ly = my(landmarks[L_IRIS]);
+      const rx = mx(landmarks[R_IRIS]), ry = my(landmarks[R_IRIS]);
+      const ipd = Math.hypot(rx - lx, ry - ly);
+
+      const lEyeW = Math.hypot(mx(landmarks[133]) - mx(landmarks[33]), my(landmarks[133]) - my(landmarks[33]));
+      const rEyeW = Math.hypot(mx(landmarks[263]) - mx(landmarks[362]), my(landmarks[263]) - my(landmarks[362]));
+      const eyeW = (lEyeW + rEyeW) / 2.0;
+
+      let minX = w, maxX = 0, minY = h, maxY = 0;
+      for (const p of landmarks) {
+        const px = mx(p), py = my(p);
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+      const x1 = Math.max(0, Math.floor(minX)), x2 = Math.min(w - 1, Math.floor(maxX));
+      const y1 = Math.max(0, Math.floor(minY)), y2 = Math.min(h - 1, Math.floor(maxY));
+      if (x2 - x1 < 10 || y2 - y1 < 10) return null;
+
+      // Fast CIELAB L* on downsampled offscreen canvas
+      const lw = labCanvas.width, lh = labCanvas.height;
+      labCtx.save();
+      labCtx.scale(-1, 1);
+      labCtx.drawImage(video, -lw, 0, lw, lh);
+      labCtx.restore();
+      const imgData = labCtx.getImageData(0, 0, lw, lh).data;
+
+      const bx1 = Math.floor((x1 / w) * lw), bx2 = Math.floor((x2 / w) * lw);
+      const by1 = Math.floor((y1 / h) * lh), by2 = Math.floor((y2 / h) * lh);
+      let faceSum = 0, faceCount = 0, ambSum = 0, ambCount = 0;
+
+      for (let y = 0; y < lh; y++) {
+        for (let x = 0; x < lw; x++) {
+          const idx = (y * lw + x) * 4;
+          const L = rgbToLabL(imgData[idx], imgData[idx + 1], imgData[idx + 2]);
+          if (x >= bx1 && x <= bx2 && y >= by1 && y <= by2) {
+            faceSum += L; faceCount++;
+          } else {
+            ambSum += L; ambCount++;
+          }
+        }
+      }
+      if (faceCount === 0) return null;
+      const faceL = faceSum / faceCount;
+      const ambientL = ambCount > 0 ? ambSum / ambCount : faceL;
+      const contrast = Math.max(0.0, (faceL - ambientL) / Math.max(ambientL, 1.0));
+
+      const eyePts = [...LEFT_EYE_CONTOUR, ...RIGHT_EYE_CONTOUR].map(i => [mx(landmarks[i]), my(landmarks[i])]);
+
+      return {
+        ipd, eyeW, face: faceL, ambient: ambientL, contrast,
+        box: [x1, y1, x2, y2],
+        iris: [[lx, ly], [rx, ry]],
+        eyePts
+      };
+    }
+
+    function showLock(message) {
+      lockMsg.textContent = message;
+      if (!lockOverlay.classList.contains("active")) {
+        lockOverlay.classList.add("active");
+        try {
+          if (!document.fullscreenElement) {
+            document.documentElement.requestFullscreen().catch(() => {});
+          }
+        } catch (_) {}
+      }
+    }
+
+    function forceUnlock() {
+      locked = false;
+      fatigue = 0.0;
+      lockOverlay.classList.remove("active");
+      try {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      } catch (_) {}
+    }
+
+    // --- INIT MEDIAPIPE ---
+    async function initModel() {
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+        );
+        faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+            delegate: "GPU"
+          },
+          runningMode: "VIDEO",
+          numFaces: 1,
+          minFaceDetectionConfidence: 0.35,
+          minFacePresenceConfidence: 0.35,
+          minTrackingConfidence: 0.35
+        });
+        camBadge.textContent = "MODEL READY";
+        camBadge.style.color = "var(--accent)";
+        camPlaceholder.textContent = "Model AI siap. Klik 'START CAMERA' untuk memulai monitoring.";
+        statusText.textContent = "Ready to start";
+        detailText.textContent = "Click 'START CAMERA' below to allow webcam access.";
+      } catch (err) {
+        camBadge.textContent = "MODEL ERROR";
+        camBadge.style.color = "var(--red)";
+        camPlaceholder.textContent = "Gagal memuat MediaPipe: " + err.message;
+      }
+    }
+
+    async function startCamera() {
+      if (!faceLandmarker) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        canvas.width = video.videoWidth || 640;
+        canvas.height = video.videoHeight || 480;
+        focal = (canvas.width / 2) / Math.tan((ASSUMED_HFOV_DEG * Math.PI / 180) / 2);
+
+        camPlaceholder.style.display = "none";
+        camBadge.textContent = "CAMERA CONNECTED";
+        camBadge.style.color = "var(--green)";
+        startBtn.style.display = "none";
+        calBtn.disabled = false;
+        testLockBtn.disabled = false;
+
+        running = true;
+        lastTick = performance.now();
+        requestAnimationFrame(loop);
+      } catch (err) {
+        camBadge.textContent = "CAMERA DENIED";
+        camBadge.style.color = "var(--red)";
+        statusText.textContent = "Camera unavailable";
+        detailText.textContent = "Pastikan izin kamera diaktifkan dan dibuka lewat HTTPS.";
+      }
+    }
+
+    function updateBars(riskScore) {
+      const rColor = riskScore < 30 ? "var(--green)" : riskScore < 50 ? "var(--yellow)" : riskScore < 80 ? "var(--orange)" : "var(--red)";
+      riskBar.style.width = `${clamp(riskScore / 100) * 100}%`;
+      riskBar.style.backgroundColor = rColor;
+
+      const fColor = fatigue < 35 ? "var(--green)" : fatigue < 70 ? "var(--yellow)" : "var(--red)";
+      fatigueBar.style.width = `${clamp(fatigue / 100) * 100}%`;
+      fatigueBar.style.backgroundColor = fColor;
+    }
+
+    function loop(nowMs) {
+      if (!running) return;
+      const dt = Math.min((nowMs - lastTick) / 1000.0, 0.5);
+      lastTick = nowMs;
+      if (dt > 0) fpsLabel.textContent = `${Math.round(1 / dt)} FPS`;
+
+      const w = canvas.width, h = canvas.height;
+      // Draw mirrored video
+      ctx.save();
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, -w, 0, w, h);
+      ctx.restore();
+
+      let m = null, distance = null;
+      if (video.currentTime !== lastVideoTime) {
+        lastVideoTime = video.currentTime;
+        const res = faceLandmarker.detectForVideo(video, nowMs);
+        if (res.faceLandmarks && res.faceLandmarks.length > 0) {
+          m = measureFrame(res.faceLandmarks[0], w, h);
+          if (m && m.ipd > 1) {
+            distance = (focal * IPD_CM) / m.ipd;
+
+            // Draw bounding box, 32 eye landmarks, and iris
+            const [x1, y1, x2, y2] = m.box;
+            ctx.strokeStyle = "#ffc800";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+
+            ctx.fillStyle = "#00ffff";
+            for (const [px, py] of m.eyePts) {
+              ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI * 2); ctx.fill();
+            }
+            ctx.fillStyle = "#00ff00";
+            for (const [ix, iy] of m.iris) {
+              ctx.beginPath(); ctx.arc(ix, iy, 4, 0, Math.PI * 2); ctx.fill();
+            }
+          }
+        }
+      }
+
+      // Calibration collector
+      if (calibrationEnd !== null) {
+        const rem = Math.max(0, (calibrationEnd - nowMs) / 1000);
+        calInfo.textContent = `Calibrating... ${rem.toFixed(1)}s remaining`;
+        if (m && distance !== null) {
+          calibrationSamples.push({ distance, ambient: m.ambient, contrast: m.contrast, ipd: m.ipd, eye_w: m.eyeW });
+        }
+        if (nowMs >= calibrationEnd) {
+          calibrationEnd = null;
+          calBtn.disabled = false;
+          calBtn.textContent = "RECALIBRATE 5 SECONDS";
+          if (calibrationSamples.length < 10) {
+            calInfo.textContent = "Not enough face samples. Please try again.";
+          } else {
+            baseline = {
+              distance: median(calibrationSamples.map(s => s.distance)),
+              ambient: median(calibrationSamples.map(s => s.ambient)),
+              contrast: median(calibrationSamples.map(s => s.contrast)),
+              eye_w: median(calibrationSamples.map(s => s.eye_w)),
+            };
+            const medIpd = median(calibrationSamples.map(s => s.ipd));
+            if (medIpd > 1) focal = (medIpd * baseline.distance) / IPD_CM;
+            distances = []; ambients = []; contrasts = [];
+            ema = { distance: null, ambient: null, contrast: null, risk: null };
+            fatigue = 0.0;
+            baselineText.textContent = `Personal baseline: ${baseline.distance.toFixed(1)} cm | Eye W: ${baseline.eye_w.toFixed(1)} px | Ambient L*: ${baseline.ambient.toFixed(1)}`;
+            calInfo.textContent = `Calibration complete (${calibrationSamples.length} samples). Recalibrate if setup changes.`;
+          }
+        }
+      }
+
+      if (m && distance !== null) {
+        distances.push(distance); if (distances.length > SMOOTH_WINDOW) distances.shift();
+        ambients.push(m.ambient); if (ambients.length > SMOOTH_WINDOW) ambients.shift();
+        contrasts.push(m.contrast); if (contrasts.length > SMOOTH_WINDOW) contrasts.shift();
+
+        ema.distance = smooth(ema.distance, median(distances));
+        ema.ambient = smooth(ema.ambient, mean(ambients));
+        ema.contrast = smooth(ema.contrast, mean(contrasts));
+
+        const { risk, mem, dr, stress } = fuzzyRisk(ema.distance, ema.ambient, ema.contrast, baseline);
+        ema.risk = smooth(ema.risk, risk);
+        const score = ema.risk;
+
+        if (calibrationEnd === null) {
+          const rate = scientificFatigueRate(ema.distance, stress);
+          fatigue = clamp(fatigue + rate * dt, 0.0, 100.0);
+        }
+
+        const zoneTxt = ema.distance < 35 ? "SANGAT DEKAT (< 35 cm)" : ema.distance < 50 ? "DEKAT (35-49 cm)" : "SEDANG / AMAN (>= 50 cm)";
+
+        let status, color, detail;
+        if (score < 30) { status = "LOW RISK • ALL GOOD"; color = "var(--green)"; detail = "Measurements are near your calibrated baseline."; }
+        else if (score < 50) { status = "MILD RISK • TAKE NOTE"; color = "var(--yellow)"; detail = "Consider a small posture or lighting adjustment."; }
+        else if (score < 80) { status = "ELEVATED RISK"; color = "var(--orange)"; detail = "Consider moving back or improving room lighting."; }
+        else { status = "HIGH RISK • PLEASE ADJUST"; color = "var(--red)"; detail = "Measurements differ substantially from baseline."; }
+
+        statusText.textContent = status; statusText.style.color = color;
+        detailText.textContent = detail;
+        distVal.textContent = `${ema.distance.toFixed(1)} cm`;
+        faceLVal.textContent = m.face.toFixed(1);
+        ambLVal.textContent = ema.ambient.toFixed(1);
+        contrastVal.textContent = ema.contrast.toFixed(2);
+        riskVal.textContent = `${Math.round(score)} / 100`;
+        fatigueVal.textContent = `${fatigue.toFixed(1)}%`;
+        fuzzyText.textContent =
+          `Distance — Close ${mem.close.toFixed(2)} | Normal ${mem.normal.toFixed(2)} | Far ${mem.far.toFixed(2)}\n` +
+          `Lighting — Balanced ${mem.balanced.toFixed(2)} | Moderate ${mem.moderate.toFixed(2)} | Extreme ${mem.extreme.toFixed(2)}\n` +
+          `Zone: ${zoneTxt} | Ratio: ${dr.toFixed(2)}x | Stress: ${stress.toFixed(2)}`;
+
+        updateBars(score);
+
+        // HUD on canvas
+        ctx.fillStyle = "rgba(16, 24, 39, 0.7)";
+        ctx.fillRect(10, 10, 230, 62);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 16px Segoe UI, sans-serif";
+        ctx.fillText(`Distance: ${ema.distance.toFixed(1)} cm`, 20, 34);
+        ctx.fillStyle = "#55b8ff";
+        ctx.fillText(`Fatigue: ${fatigue.toFixed(1)}%`, 20, 58);
+
+        // Lockout Logic
+        if (!locked && fatigue >= 100.0) {
+          locked = true;
+          beep();
+          lastAlert = nowMs;
+        }
+        if (locked) {
+          showLock(
+            `Kategori: ${zoneTxt} | Jarak: ${ema.distance.toFixed(1)} cm\n` +
+            `Fuzzy Risk: ${Math.round(score)}/100 | Sisa Fatigue: ${Math.round(fatigue)}%\n` +
+            `[FULLSCREEN LOCKOUT ACTIVE]`
+          );
+          if ((nowMs - lastAlert) / 1000 >= ALERT_COOLDOWN_SEC && fatigue >= 95.0) {
+            beep();
+            lastAlert = nowMs;
+          }
+          if (fatigue <= 0.0) forceUnlock();
+        }
+      } else {
+        if (locked) {
+          fatigue = clamp(fatigue - 5.0 * dt, 0.0, 100.0);
+          fatigueVal.textContent = `${fatigue.toFixed(1)}%`;
+          updateBars(ema.risk || 0);
+          showLock(
+            `User menjauh dari layar — Pemulihan mata berjalan...\n` +
+            `Sisa Fatigue: ${Math.round(fatigue)}%\n` +
+            `[FULLSCREEN LOCKOUT ACTIVE]`
+          );
+          if (fatigue <= 0.0) forceUnlock();
+        } else if (video.currentTime === lastVideoTime) {
+          // Only update UI if we actually ran inference on a new frame
+        }
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    // --- EVENTS ---
+    startBtn.addEventListener("click", startCamera);
+    calBtn.addEventListener("click", () => {
+      if (calibrationEnd !== null) return;
+      calibrationSamples = [];
+      calibrationEnd = performance.now() + CALIBRATION_SECONDS * 1000;
+      calBtn.disabled = true;
+      calBtn.textContent = "CALIBRATING...";
+      calInfo.textContent = "Calibration started — keep normal posture and lighting.";
+    });
+    testLockBtn.addEventListener("click", () => {
+      fatigue = 100.0;
+      locked = true;
+      beep();
+      showLock("Demo Fullscreen Lockout dipicu manual.\nMundur ke jarak >= 50 cm atau tekan Ctrl+Shift+U untuk membuka.");
+    });
+    emergencyBtn.addEventListener("click", forceUnlock);
+    window.addEventListener("keydown", (e) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "u") forceUnlock();
+    });
+
+    initModel();
+  </script>
+</body>
+</html>
