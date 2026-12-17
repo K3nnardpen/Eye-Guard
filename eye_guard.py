@@ -1,8 +1,13 @@
-"""Eye Guard Adaptive Fuzzy Dashboard (Two-Stage Hybrid + Scientific Fatigue Lockout)
+"""Eye Guard Adaptive Fuzzy Dashboard
+Features:
+- Two-Stage Hybrid Eye Tracking (MediaPipe 32 Eye Landmarks + Haar Cascade Fallback)
+- Passive Anti-Spoofing (Procrustes-Normalized Facial Shape Deformation)
+- Self-Calibrating Adaptive Zero-Order Sugeno Fuzzy Inference System
+- Scientific Fatigue Accumulator (OSHA/AOA Diopter & 20-20-20 Recovery)
+- Fullscreen Lockout + Windows Keyboard/Mouse Block
+
 Install: python -m pip install opencv-python mediapipe numpy pillow
-Run:     python eye_guard_adaptive.py (Run as Administrator on Windows for Keyboard/Mouse Lock)
-Calibrate while sitting comfortably in normal lighting for five seconds.
-Q / Esc exits. Experimental wellness aid; not a medical diagnostic tool.
+Run:     python eye_guard_adaptive.py (Run as Administrator on Windows for Input Lock)
 """
 import collections
 import ctypes
@@ -16,6 +21,7 @@ import mediapipe as mp
 import numpy as np
 from PIL import Image, ImageTk
 
+# --- KONSTANTA SISTEM ---
 CAMERA_INDEX = 0
 IPD_CM = 6.3
 ASSUMED_HFOV_DEG = 60
@@ -24,15 +30,34 @@ EMA_ALPHA = 0.22
 SMOOTH_WINDOW = 15
 ALERT_COOLDOWN_SEC = 15
 
+# Konstanta Anti-Spoofing (Liveness Detection)
+LIVENESS_WINDOW = 100       # ~4-5 detik riwayat frame
+LIVENESS_MIN_FRAMES = 60    # Minimal frame sebelum mengevaluasi liveness
+LIVENESS_THRESHOLD = 0.013  # Ambang batas variansi bentuk (di bawah ini = foto statis)
+
+# Palet Warna UI
 BG, PANEL, PANEL2 = "#101827", "#192538", "#22334b"
 TEXT, MUTED, ACCENT = "#edf3fb", "#9aabc0", "#55b8ff"
 GREEN, YELLOW, RED, ORANGE = "#35c98a", "#f4c15d", "#ff5d68", "#ff9a54"
 
+# Indeks Landmark MediaPipe Face Mesh
 L_IRIS, R_IRIS = 468, 473
-# 16 titik kontur per mata (stabil untuk berbagai bentuk mata: sipit maupun belo)
 LEFT_EYE_CONTOUR = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246]
 RIGHT_EYE_CONTOUR = [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398]
 
+# 19 Titik Kunci Ekspresi & 3D Parallax untuk Anti-Spoofing
+SHAPE_LANDMARKS = [
+    70, 105, 107, 336, 334, 300,   # Alis (cemberut / angkat alis)
+    159, 145, 386, 374,            # Kelopak mata (kedip)
+    1, 4,                          # Ujung hidung (efek 3D parallax)
+    61, 291, 13, 14,               # Sudut & bukaan bibir (senyum / bicara)
+    152, 234, 454                  # Dagu & pipi kiri-kanan (kontur 3D)
+]
+
+
+# ==========================================
+# 1. FUNGSI UTILITAS & MATEMATIKA FUZZY
+# ==========================================
 
 def clamp(x, lo=0.0, hi=1.0):
     return max(lo, min(hi, float(x)))
@@ -61,6 +86,19 @@ def set_input_block(block: bool):
     except Exception:
         pass
 
+
+def beep():
+    try:
+        import winsound
+        winsound.Beep(1000, 400)
+    except (ImportError, RuntimeError):
+        sys.stdout.write("\a")
+        sys.stdout.flush()
+
+
+# ==========================================
+# 2. MODEL AI: FUZZY & SCIENTIFIC FATIGUE
+# ==========================================
 
 def scientific_fatigue_rate(distance_cm, lighting_stress):
     """
@@ -113,7 +151,40 @@ def fuzzy_risk(distance, ambient, contrast, baseline):
     }, dr, stress
 
 
+# ==========================================
+# 3. COMPUTER VISION & ANTI-SPOOFING
+# ==========================================
+
+def get_normalized_shape(landmarks, w, h):
+    """
+    Passive Anti-Spoofing via Procrustes-Normalized Shape Deformation.
+    Menghapus translasi (geser), rotasi 2D (miring), dan skala (zoom)
+    sehingga hanya perubahan bentuk internal (ekspresi/3D parallax) yang tersisa.
+    """
+    pts = np.array(
+        [[landmarks[i].x * w, landmarks[i].y * h] for i in SHAPE_LANDMARKS],
+        dtype=np.float32
+    )
+    # 1. Hapus Translasi (pusatkan ke titik tengah 0,0)
+    pts -= pts.mean(axis=0)
+
+    # 2. Hapus Rotasi 2D berdasarkan sudut garis kedua mata
+    lx, ly = landmarks[L_IRIS].x * w, landmarks[L_IRIS].y * h
+    rx, ry = landmarks[R_IRIS].x * w, landmarks[R_IRIS].y * h
+    angle = np.arctan2(ry - ly, rx - lx)
+    c, s = np.cos(-angle), np.sin(-angle)
+    rot = np.array([[c, -s], [s, c]], dtype=np.float32)
+    pts = pts @ rot.T
+
+    # 3. Hapus Skala (bagi dengan jarak antar-mata / IPD)
+    ipd = max(float(np.hypot(rx - lx, ry - ly)), 1.0)
+    pts /= ipd
+
+    return pts.flatten()
+
+
 def measure_frame(frame, landmarks):
+    """Stage 1 Vision: Ekstrak IPD, lebar mata, 32 titik mata, cahaya CIELAB, dan shape vector."""
     h, w = frame.shape[:2]
     lx, ly = landmarks[L_IRIS].x * w, landmarks[L_IRIS].y * h
     rx, ry = landmarks[R_IRIS].x * w, landmarks[R_IRIS].y * h
@@ -142,7 +213,7 @@ def measure_frame(frame, landmarks):
     if x2 - x1 < 10 or y2 - y1 < 10:
         return None
 
-    # CIELAB L* lightness channel, scaled to 0-100.
+    # Konversi ke CIELAB untuk kanal L* (Lightness 0-100)
     lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
     light = lab[:, :, 0].astype(np.float32) * (100.0 / 255.0)
     face = light[y1:y2, x1:x2]
@@ -155,16 +226,18 @@ def measure_frame(frame, landmarks):
     ambient_l = float(ambient_region.mean()) if ambient_region.size else face_l
     contrast = max(0.0, (face_l - ambient_l) / max(ambient_l, 1.0))
 
+    shape_vec = get_normalized_shape(landmarks, w, h)
+
     return {
         "ipd": ipd, "eye_w": eye_w, "face": face_l, "ambient": ambient_l,
         "contrast": contrast, "box": (x1, y1, x2, y2),
         "iris": ((int(lx), int(ly)), (int(rx), int(ry))),
-        "eye_pts": eye_pts,
+        "eye_pts": eye_pts, "shape_vec": shape_vec,
     }
 
 
 def detect_close_eyes(frame, eye_cascade, baseline):
-    """Stage 2 Fallback: Deteksi mata saat wajah terlalu dekat dan terpotong dari frame."""
+    """Stage 2 Fallback: Deteksi mata via Haar Cascade saat wajah terpotong karena terlalu dekat."""
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     base_ew = max(baseline.get("eye_w", 45.0), 20.0)
     min_sz = int(base_ew * 1.15)
@@ -192,14 +265,9 @@ def detect_close_eyes(frame, eye_cascade, baseline):
     }
 
 
-def beep():
-    try:
-        import winsound
-        winsound.Beep(1000, 400)
-    except (ImportError, RuntimeError):
-        sys.stdout.write("\a")
-        sys.stdout.flush()
-
+# ==========================================
+# 4. GUI & SISTEM INTERVENSI (LOCKOUT)
+# ==========================================
 
 class LockOverlay:
     """Fullscreen warning overlay yang memblokir layar & Alt+F4 hingga kondisi aman."""
@@ -224,8 +292,6 @@ class LockOverlay:
         self.win.protocol("WM_DELETE_WINDOW", lambda: None)
         self.win.bind("<Alt-F4>", lambda _e: "break")
         self.win.bind("<Escape>", lambda _e: "break")
-
-        # Shortcut darurat (Ctrl+Shift+U) jika input tidak diblokir OS
         self.win.bind("<Control-Shift-U>", lambda _e: self._emergency())
         self.win.bind("<Control-Shift-u>", lambda _e: self._emergency())
 
@@ -260,8 +326,8 @@ class LockOverlay:
 class EyeGuard:
     def __init__(self, root):
         self.root = root
-        root.title("Eye Guard | Adaptive Fuzzy & Scientific Fatigue Monitor")
-        root.geometry("1280x850")
+        root.title("Eye Guard | Adaptive Fuzzy, Anti-Spoofing & Scientific Fatigue Monitor")
+        root.geometry("1280x860")
         root.minsize(1050, 720)
         root.configure(bg=BG)
         self.running = True
@@ -276,9 +342,12 @@ class EyeGuard:
         self.calibrated = False
         self.calibration_end = None
         self.calibration_samples = []
+
+        # Buffer temporal untuk smoothing & anti-spoofing
         self.distances = collections.deque(maxlen=SMOOTH_WINDOW)
         self.ambients = collections.deque(maxlen=SMOOTH_WINDOW)
         self.contrasts = collections.deque(maxlen=SMOOTH_WINDOW)
+        self.shape_history = collections.deque(maxlen=LIVENESS_WINDOW)
         self.ema = {"distance": None, "ambient": None, "contrast": None, "risk": None}
 
         # State Scientific Fatigue & Lockout
@@ -294,6 +363,7 @@ class EyeGuard:
             "status": "Starting camera…", "detail": "Preparing monitoring.",
             "distance": "-- cm", "face": "--", "ambient": "--",
             "contrast": "--", "risk": "-- / 100", "fatigue": "0.0%",
+            "liveness": "Calibrating…",
             "fuzzy": "Waiting for measurements",
             "baseline": "Baseline: default values (not calibrated)",
             "calibration": "Sit comfortably in normal lighting, then calibrate.",
@@ -332,7 +402,7 @@ class EyeGuard:
         left.pack(side="left")
         tk.Label(left, text="EYE GUARD", bg=BG, fg=TEXT,
                  font=("Segoe UI", 23, "bold")).pack(anchor="w")
-        tk.Label(left, text="ADAPTIVE FUZZY & SCIENTIFIC FATIGUE MONITOR", bg=BG, fg=MUTED,
+        tk.Label(left, text="ADAPTIVE FUZZY • HYBRID EYE TRACKING • ANTI-SPOOFING", bg=BG, fg=MUTED,
                  font=("Segoe UI", 9, "bold")).pack(anchor="w")
         self.badge = tk.Label(header, textvariable=self.vars["camera"], bg=PANEL2,
                               fg=YELLOW, padx=14, pady=8, font=("Segoe UI", 9, "bold"))
@@ -401,7 +471,8 @@ class EyeGuard:
         for label, key in [("Estimated distance", "distance"),
                            ("Face lightness (L*)", "face"),
                            ("Ambient lightness (L*)", "ambient"),
-                           ("Face/background contrast", "contrast")]:
+                           ("Face/background contrast", "contrast"),
+                           ("Liveness (Shape Var)", "liveness")]:
             row = tk.Frame(metrics, bg=PANEL)
             row.pack(fill="x", pady=2)
             tk.Label(row, text=label, bg=PANEL, fg=MUTED,
@@ -433,7 +504,6 @@ class EyeGuard:
                   font=("Segoe UI", 9, "bold")).pack(side="right")
 
     def draw_bars(self):
-        # Risk bar
         self.bar.delete("all")
         w1 = max(self.bar.winfo_width(), 1)
         score = self.ema["risk"] or 0
@@ -441,7 +511,6 @@ class EyeGuard:
         self.bar.create_rectangle(0, 0, w1, 11, fill=PANEL2, outline="")
         self.bar.create_rectangle(0, 0, w1 * clamp(score / 100), 11, fill=c1, outline="")
 
-        # Fatigue bar
         self.fatigue_bar.delete("all")
         w2 = max(self.fatigue_bar.winfo_width(), 1)
         c2 = GREEN if self.fatigue < 35 else YELLOW if self.fatigue < 70 else RED
@@ -481,7 +550,7 @@ class EyeGuard:
             if median_ipd > 1:
                 self.focal = median_ipd * self.baseline["distance"] / IPD_CM
             self.calibrated = True
-            for q in (self.distances, self.ambients, self.contrasts):
+            for q in (self.distances, self.ambients, self.contrasts, self.shape_history):
                 q.clear()
             for k in self.ema:
                 self.ema[k] = None
@@ -518,6 +587,8 @@ class EyeGuard:
         result = self.mesh.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
         m, distance = None, None
         fallback_active = False
+        is_static_photo = False
+        shape_var = None
 
         if result.multi_face_landmarks:
             m = measure_frame(frame, result.multi_face_landmarks[0].landmark)
@@ -525,13 +596,25 @@ class EyeGuard:
                 self.last_ipd = m["ipd"]
                 if self.last_ipd > 1:
                     distance = self.focal * IPD_CM / self.last_ipd
+
+                # Evaluasi Anti-Spoofing (Procrustes Shape Variance)
+                self.shape_history.append(m["shape_vec"])
+                if len(self.shape_history) >= LIVENESS_MIN_FRAMES:
+                    shape_var = float(np.mean(np.std(self.shape_history, axis=0)))
+                    is_static_photo = (shape_var < LIVENESS_THRESHOLD)
+
                 x1, y1, x2, y2 = m["box"]
-                cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 200, 0), 2)
+                box_color = (0, 140, 255) if is_static_photo else (255, 200, 0)
+                cv2.rectangle(frame, (x1, y1), (x2, y2), box_color, 2)
                 for p in m["eye_pts"]:
                     cv2.circle(frame, p, 2, (0, 255, 255), -1)
                 for p in m["iris"]:
                     cv2.circle(frame, p, 4, (0, 255, 0), -1)
+                if is_static_photo:
+                    cv2.putText(frame, "STATIC PHOTO / SPOOF", (x1, max(y1 - 10, 20)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 140, 255), 2)
         else:
+            self.shape_history.clear()
             close_eye = detect_close_eyes(frame, self.eye_cascade, self.baseline)
             if close_eye:
                 fallback_active = True
@@ -545,87 +628,102 @@ class EyeGuard:
         self.collect_calibration(m, distance)
 
         if m and distance is not None:
-            self.distances.append(distance)
-            self.ambients.append(m["ambient"])
-            self.contrasts.append(m["contrast"])
-            raw = {
-                "distance": float(np.median(self.distances)),
-                "ambient": float(np.mean(self.ambients)),
-                "contrast": float(np.mean(self.contrasts)),
-            }
-            for key in raw:
-                self.ema[key] = self.smooth(self.ema[key], raw[key])
-            score, mem, dr, stress = fuzzy_risk(
-                self.ema["distance"], self.ema["ambient"],
-                self.ema["contrast"], self.baseline)
-            self.ema["risk"] = self.smooth(self.ema["risk"], score)
-            score = self.ema["risk"]
-
-            # Hitung Scientific Fatigue Meter (hanya aktif jika tidak sedang kalibrasi)
-            if self.calibration_end is None:
-                rate = scientific_fatigue_rate(self.ema["distance"], stress)
-                self.fatigue = clamp(self.fatigue + rate * dt, 0.0, 100.0)
-
-            if self.ema["distance"] < 35.0:
-                zone_txt = "SANGAT DEKAT (< 35 cm)"
-            elif self.ema["distance"] < 50.0:
-                zone_txt = "DEKAT (35-49 cm)"
+            # Jika terdeteksi foto statis (KTP/KTM), hentikan akumulasi fatigue
+            if is_static_photo:
+                self.vars["status"].set("STATIC PHOTO DETECTED")
+                self.status_label.configure(fg=ORANGE)
+                self.vars["detail"].set("No non-rigid facial deformation detected. Monitoring paused to prevent spoofing.")
+                self.vars["liveness"].set(f"SPOOF ({shape_var:.4f})")
+                self.vars["distance"].set(f"{distance:.1f} cm (ignored)")
+                cv2.putText(frame, f"Shape Var: {shape_var:.4f} (STATIC)",
+                            (14, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 140, 255), 2)
             else:
-                zone_txt = "SEDANG / AMAN (>= 50 cm)"
+                self.distances.append(distance)
+                self.ambients.append(m["ambient"])
+                self.contrasts.append(m["contrast"])
+                raw = {
+                    "distance": float(np.median(self.distances)),
+                    "ambient": float(np.mean(self.ambients)),
+                    "contrast": float(np.mean(self.contrasts)),
+                }
+                for key in raw:
+                    self.ema[key] = self.smooth(self.ema[key], raw[key])
+                score, mem, dr, stress = fuzzy_risk(
+                    self.ema["distance"], self.ema["ambient"],
+                    self.ema["contrast"], self.baseline)
+                self.ema["risk"] = self.smooth(self.ema["risk"], score)
+                score = self.ema["risk"]
 
-            if fallback_active:
-                status, color = "EXTREME CLOSE • MOVE BACK", RED
-                detail = "Face cropped due to extreme proximity (eye zoom fallback)."
-            elif score < 30:
-                status, color, detail = "LOW RISK • ALL GOOD", GREEN, "Measurements are near your calibrated baseline."
-            elif score < 50:
-                status, color, detail = "MILD RISK • TAKE NOTE", YELLOW, "Consider a small posture or lighting adjustment."
-            elif score < 80:
-                status, color, detail = "ELEVATED RISK", ORANGE, "Consider moving back or improving room lighting."
-            else:
-                status, color, detail = "HIGH RISK • PLEASE ADJUST", RED, "Measurements differ substantially from baseline."
+                if self.calibration_end is None:
+                    rate = scientific_fatigue_rate(self.ema["distance"], stress)
+                    self.fatigue = clamp(self.fatigue + rate * dt, 0.0, 100.0)
 
-            self.vars["status"].set(status)
-            self.status_label.configure(fg=color)
-            self.vars["detail"].set(detail)
-            self.vars["distance"].set(f"{self.ema['distance']:.1f} cm")
-            self.vars["face"].set(f"{m['face']:.1f}")
-            self.vars["ambient"].set(f"{self.ema['ambient']:.1f}")
-            self.vars["contrast"].set(f"{self.ema['contrast']:.2f}")
-            self.vars["risk"].set(f"{score:.0f} / 100")
-            self.vars["fatigue"].set(f"{self.fatigue:.1f}%")
-            self.vars["fuzzy"].set(
-                f"Distance — Close {mem['close']:.2f} | Normal {mem['normal']:.2f} | Far {mem['far']:.2f}\n"
-                f"Lighting — Balanced {mem['balanced']:.2f} | Moderate {mem['moderate']:.2f} | Extreme {mem['extreme']:.2f}\n"
-                f"Zone: {zone_txt} | Lighting stress: {stress:.2f}")
+                if self.ema["distance"] < 35.0:
+                    zone_txt = "SANGAT DEKAT (< 35 cm)"
+                elif self.ema["distance"] < 50.0:
+                    zone_txt = "DEKAT (35-49 cm)"
+                else:
+                    zone_txt = "SEDANG / AMAN (>= 50 cm)"
 
-            # Trigger Lockout saat Fatigue menyentuh 100%
-            if not self.locked and self.fatigue >= 100.0:
-                self.locked = True
-                if not self.input_blocked:
-                    set_input_block(True)
-                    self.input_blocked = True
-                beep()
-                self.last_alert = now
+                if fallback_active:
+                    status, color = "EXTREME CLOSE • MOVE BACK", RED
+                    detail = "Face cropped due to extreme proximity (eye zoom fallback)."
+                elif score < 30:
+                    status, color, detail = "LOW RISK • ALL GOOD", GREEN, "Measurements are near your calibrated baseline."
+                elif score < 50:
+                    status, color, detail = "MILD RISK • TAKE NOTE", YELLOW, "Consider a small posture or lighting adjustment."
+                elif score < 80:
+                    status, color, detail = "ELEVATED RISK", ORANGE, "Consider moving back or improving room lighting."
+                else:
+                    status, color, detail = "HIGH RISK • PLEASE ADJUST", RED, "Measurements differ substantially from baseline."
 
-            if self.locked:
-                self.overlay.show(
-                    f"Kategori: {zone_txt} | Jarak: {self.ema['distance']:.1f} cm\n"
-                    f"Fuzzy Risk: {score:.0f}/100 | Sisa Fatigue: {self.fatigue:.0f}%\n"
-                    f"[SCREEN, KEYBOARD & MOUSE LOCKED]"
-                )
-                if now - self.last_alert >= ALERT_COOLDOWN_SEC and self.fatigue >= 95.0:
+                self.vars["status"].set(status)
+                self.status_label.configure(fg=color)
+                self.vars["detail"].set(detail)
+                self.vars["distance"].set(f"{self.ema['distance']:.1f} cm")
+                self.vars["face"].set(f"{m['face']:.1f}")
+                self.vars["ambient"].set(f"{self.ema['ambient']:.1f}")
+                self.vars["contrast"].set(f"{self.ema['contrast']:.2f}")
+                self.vars["risk"].set(f"{score:.0f} / 100")
+                self.vars["fatigue"].set(f"{self.fatigue:.1f}%")
+                if fallback_active:
+                    self.vars["liveness"].set("EYE FALLBACK")
+                elif shape_var is not None:
+                    self.vars["liveness"].set(f"LIVE ({shape_var:.4f})")
+                else:
+                    self.vars["liveness"].set(f"Checking ({len(self.shape_history)}/{LIVENESS_MIN_FRAMES})")
+
+                self.vars["fuzzy"].set(
+                    f"Distance — Close {mem['close']:.2f} | Normal {mem['normal']:.2f} | Far {mem['far']:.2f}\n"
+                    f"Lighting — Balanced {mem['balanced']:.2f} | Moderate {mem['moderate']:.2f} | Extreme {mem['extreme']:.2f}\n"
+                    f"Zone: {zone_txt} | Lighting stress: {stress:.2f}")
+
+                # Trigger Lockout saat Fatigue menyentuh 100%
+                if not self.locked and self.fatigue >= 100.0:
+                    self.locked = True
+                    if not self.input_blocked:
+                        set_input_block(True)
+                        self.input_blocked = True
                     beep()
                     self.last_alert = now
-                if self.fatigue <= 0.0:
-                    self.force_unlock()
 
-            cv2.putText(frame, f"Distance: {self.ema['distance']:.1f} cm",
-                        (14, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-            cv2.putText(frame, f"Fatigue: {self.fatigue:.1f}%",
-                        (14, 58), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (85, 184, 255), 2)
+                if self.locked:
+                    self.overlay.show(
+                        f"Kategori: {zone_txt} | Jarak: {self.ema['distance']:.1f} cm\n"
+                        f"Fuzzy Risk: {score:.0f}/100 | Sisa Fatigue: {self.fatigue:.0f}%\n"
+                        f"[SCREEN, KEYBOARD & MOUSE LOCKED]"
+                    )
+                    if now - self.last_alert >= ALERT_COOLDOWN_SEC and self.fatigue >= 95.0:
+                        beep()
+                        self.last_alert = now
+                    if self.fatigue <= 0.0:
+                        self.force_unlock()
+
+                cv2.putText(frame, f"Distance: {self.ema['distance']:.1f} cm",
+                            (14, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                cv2.putText(frame, f"Fatigue: {self.fatigue:.1f}%",
+                            (14, 58), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (85, 184, 255), 2)
         else:
-            # Jika user menjauh dari layar saat terkunci, tetap hitung pemulihan
             if self.locked:
                 self.fatigue = clamp(self.fatigue - 5.0 * dt, 0.0, 100.0)
                 self.vars["fatigue"].set(f"{self.fatigue:.1f}%")
@@ -642,6 +740,7 @@ class EyeGuard:
                 self.vars["detail"].set("Move into the camera view to begin monitoring.")
                 for k in ("distance", "face", "ambient", "contrast"):
                     self.vars[k].set("--")
+                self.vars["liveness"].set("--")
                 self.vars["risk"].set("-- / 100")
                 self.vars["fuzzy"].set("Waiting for face measurements")
 
